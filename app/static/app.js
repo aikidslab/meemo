@@ -1,4 +1,4 @@
-let mediaRecorder = null, audioChunks = [], stream = null;
+let mediaRecorder = null, stream = null;
 let timerInterval = null, timerSeconds = 0;
 let currentMinutes = "", currentFilename = "";
 let user = null;
@@ -6,9 +6,59 @@ let currentWizardStep = 1;
 let allTemplates = [], allLanguages = [];
 let editingTemplateId = null;
 const CUSTOM_TEMPLATES_KEY = "custom_templates_v1";
+const MAX_TRANSCRIBE_CHUNK_BYTES = 18 * 1024 * 1024;
+const MEDIA_RECORDER_TIMESLICE_MS = 10000;
+let pendingAudioChunks = [], pendingAudioBytes = 0;
+let transcriptSegments = [];
+let transcriptionQueue = Promise.resolve();
+let currentRecordingMimeType = "";
+let currentRecordingExtension = "webm";
+let currentRecordingChunkIndex = 0;
+let activeRecordingRunId = 0;
+
+// ── In-app browser detection ──────────────────────────────────
+function isInAppBrowser() {
+  const ua = navigator.userAgent || "";
+  return /KAKAOTALK|Instagram|FBAN|FBAV|Line\/|Twitter|Snapchat|TikTok|NaverApp/i.test(ua);
+}
+
+function showInAppBrowserWarning() {
+  const overlay = document.createElement("div");
+  overlay.style.cssText = `
+    position:fixed;inset:0;z-index:9999;
+    background:rgba(6,14,28,0.96);
+    display:flex;flex-direction:column;align-items:center;justify-content:center;
+    padding:32px 24px;text-align:center;gap:20px;
+    font-family:-apple-system,sans-serif;
+  `;
+  overlay.innerHTML = `
+    <div style="font-size:2.5rem">🌐</div>
+    <div style="font-size:1.2rem;font-weight:700;color:#f5f8ff;line-height:1.3">
+      Safari에서 열어주세요
+    </div>
+    <div style="font-size:0.9rem;color:#aab7d2;line-height:1.6;max-width:28ch">
+      카카오톡 브라우저에서는 일부 기능이 동작하지 않아요.<br>
+      Safari에서 접속하면 모든 기능을 사용할 수 있어요.
+    </div>
+    <div style="
+      background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.14);
+      border-radius:14px;padding:12px 20px;font-size:0.95rem;color:#7ef0d0;
+      word-break:break-all;font-weight:600;
+    ">${location.href}</div>
+    <div style="font-size:0.82rem;color:#7d8ba7;line-height:1.6">
+      위 주소를 길게 눌러 복사한 뒤<br>Safari 브라우저에서 붙여넣기 해주세요.
+    </div>
+  `;
+  document.body.appendChild(overlay);
+}
 
 // ── Init ─────────────────────────────────────────────────────
 window.addEventListener("DOMContentLoaded", async () => {
+  if (isInAppBrowser()) {
+    showInAppBrowserWarning();
+    return;
+  }
+
   await loadUser();
   await loadTemplates();
 
@@ -201,14 +251,38 @@ async function startRecording() {
   }
 
   const mimeType = MediaRecorder.isTypeSupported("audio/mp4") ? "audio/mp4" : "audio/webm";
+  const extension = mimeType.includes("mp4") ? "mp4" : "webm";
+  const runId = Date.now();
+
+  resetRecordingBuffers();
+  activeRecordingRunId = runId;
+  currentRecordingMimeType = mimeType;
+  currentRecordingExtension = extension;
   mediaRecorder = new MediaRecorder(stream, { mimeType });
-  audioChunks = [];
-  mediaRecorder.ondataavailable = (e) => { if (e.data.size > 0) audioChunks.push(e.data); };
+  mediaRecorder.ondataavailable = (e) => {
+    if (e.data.size > 0) {
+      enqueueAudioChunk(e.data, runId);
+    }
+  };
   mediaRecorder.onstop = async () => {
     stream.getTracks().forEach(t => t.stop());
-    await sendForTranscription(new Blob(audioChunks, { type: mimeType }), mimeType.includes("mp4") ? "mp4" : "webm");
+    try {
+      flushPendingAudioChunk(runId);
+      await transcriptionQueue;
+      if (runId !== activeRecordingRunId) return;
+
+      const transcript = transcriptSegments.join("\n\n").trim();
+      if (!transcript) {
+        throw new Error("녹음된 음성에서 텍스트를 추출하지 못했습니다.");
+      }
+
+      document.getElementById("transcript-text").value = transcript;
+      setMainState("transcript_ready");
+    } catch (e) {
+      showError(e.message || "음성 인식에 실패했습니다.");
+    }
   };
-  mediaRecorder.start(1000);
+  mediaRecorder.start(MEDIA_RECORDER_TIMESLICE_MS);
   setMainState("recording");
   startTimer();
 }
@@ -230,6 +304,65 @@ function updateTimer() {
   const m = String(Math.floor(timerSeconds / 60)).padStart(2, "0");
   const s = String(timerSeconds % 60).padStart(2, "0");
   document.getElementById("timer").textContent = `${m}:${s}`;
+}
+
+function resetRecordingBuffers() {
+  pendingAudioChunks = [];
+  pendingAudioBytes = 0;
+  transcriptSegments = [];
+  transcriptionQueue = Promise.resolve();
+  currentRecordingChunkIndex = 0;
+  currentRecordingMimeType = "";
+  currentRecordingExtension = "webm";
+}
+
+function enqueueAudioChunk(blob, runId) {
+  if (runId !== activeRecordingRunId) return;
+  pendingAudioChunks.push(blob);
+  pendingAudioBytes += blob.size;
+
+  if (pendingAudioBytes >= MAX_TRANSCRIBE_CHUNK_BYTES) {
+    flushPendingAudioChunk(runId);
+  }
+}
+
+function flushPendingAudioChunk(runId) {
+  if (runId !== activeRecordingRunId || pendingAudioChunks.length === 0) return;
+
+  const blob = new Blob(pendingAudioChunks, { type: currentRecordingMimeType });
+  pendingAudioChunks = [];
+  pendingAudioBytes = 0;
+  queueTranscriptionChunk(blob, runId);
+}
+
+function queueTranscriptionChunk(blob, runId) {
+  const chunkIndex = ++currentRecordingChunkIndex;
+  transcriptionQueue = transcriptionQueue.then(() => transcribeChunk(blob, chunkIndex, runId));
+}
+
+async function transcribeChunk(blob, chunkIndex, runId) {
+  if (runId !== activeRecordingRunId) return;
+
+  const formData = new FormData();
+  const filename = `recording_part_${String(chunkIndex).padStart(4, "0")}.${currentRecordingExtension}`;
+  formData.append("audio", blob, filename);
+  formData.append("skip_drive_upload", "true");
+
+  const res = await fetch("/api/transcribe", {
+    method: "POST",
+    headers: { "X-Groq-Key": localStorage.getItem("groq_key") || "" },
+    body: formData,
+  });
+  const data = await res.json();
+
+  if (!res.ok) {
+    throw new Error(data.detail || `음성 인식 ${chunkIndex}번째 조각 처리에 실패했습니다.`);
+  }
+
+  const transcript = (data.transcript || "").trim();
+  if (transcript) {
+    transcriptSegments.push(transcript);
+  }
 }
 
 // ── API calls ─────────────────────────────────────────────────
@@ -361,7 +494,10 @@ function renderResultBadges(data) {
 function resetAll() {
   stopTimer();
   if (stream) stream.getTracks().forEach(t => t.stop());
-  mediaRecorder = null; audioChunks = []; stream = null;
+  activeRecordingRunId = 0;
+  mediaRecorder = null;
+  stream = null;
+  resetRecordingBuffers();
   timerSeconds = 0; currentMinutes = ""; currentFilename = "";
   document.getElementById("transcript-text").value = "";
   document.getElementById("minutes-body").replaceChildren();
