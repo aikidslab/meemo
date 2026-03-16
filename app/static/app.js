@@ -16,49 +16,8 @@ let currentRecordingExtension = "webm";
 let currentRecordingChunkIndex = 0;
 let activeRecordingRunId = 0;
 
-// ── In-app browser detection ──────────────────────────────────
-function isInAppBrowser() {
-  const ua = navigator.userAgent || "";
-  return /KAKAOTALK|Instagram|FBAN|FBAV|Line\/|Twitter|Snapchat|TikTok|NaverApp/i.test(ua);
-}
-
-function showInAppBrowserWarning() {
-  const overlay = document.createElement("div");
-  overlay.style.cssText = `
-    position:fixed;inset:0;z-index:9999;
-    background:rgba(6,14,28,0.96);
-    display:flex;flex-direction:column;align-items:center;justify-content:center;
-    padding:32px 24px;text-align:center;gap:20px;
-    font-family:-apple-system,sans-serif;
-  `;
-  overlay.innerHTML = `
-    <div style="font-size:2.5rem">🌐</div>
-    <div style="font-size:1.2rem;font-weight:700;color:#f5f8ff;line-height:1.3">
-      Safari에서 열어주세요
-    </div>
-    <div style="font-size:0.9rem;color:#aab7d2;line-height:1.6;max-width:28ch">
-      카카오톡 브라우저에서는 일부 기능이 동작하지 않아요.<br>
-      Safari에서 접속하면 모든 기능을 사용할 수 있어요.
-    </div>
-    <div style="
-      background:rgba(255,255,255,0.08);border:1px solid rgba(255,255,255,0.14);
-      border-radius:14px;padding:12px 20px;font-size:0.95rem;color:#7ef0d0;
-      word-break:break-all;font-weight:600;
-    ">${location.href}</div>
-    <div style="font-size:0.82rem;color:#7d8ba7;line-height:1.6">
-      위 주소를 길게 눌러 복사한 뒤<br>Safari 브라우저에서 붙여넣기 해주세요.
-    </div>
-  `;
-  document.body.appendChild(overlay);
-}
-
 // ── Init ─────────────────────────────────────────────────────
 window.addEventListener("DOMContentLoaded", async () => {
-  if (isInAppBrowser()) {
-    showInAppBrowserWarning();
-    return;
-  }
-
   await loadUser();
   await loadTemplates();
 
