@@ -2,7 +2,7 @@ import asyncio
 import os
 import uuid
 from datetime import datetime
-from fastapi import APIRouter, UploadFile, File, HTTPException, Request
+from fastapi import APIRouter, UploadFile, File, Form, HTTPException, Request
 from app.services.groq_stt import transcribe_audio
 from app.sessions import get_session
 
@@ -10,7 +10,11 @@ router = APIRouter()
 
 
 @router.post("/transcribe")
-async def transcribe(request: Request, audio: UploadFile = File(...)):
+async def transcribe(
+    request: Request,
+    audio: UploadFile = File(...),
+    skip_drive_upload: bool = Form(False),
+):
     groq_key = request.headers.get("X-Groq-Key") or os.environ.get("GROQ_API_KEY", "")
     if not groq_key:
         raise HTTPException(status_code=400, detail="Groq API 키가 없습니다. 설정에서 입력해 주세요.")
@@ -28,7 +32,7 @@ async def transcribe(request: Request, audio: UploadFile = File(...)):
     # Google Drive 업로드 (로그인 상태일 때)
     drive_link = ""
     session = get_session(request.cookies.get("session_id"))
-    if session:
+    if session and not skip_drive_upload:
         try:
             date_str = datetime.now().strftime("%Y-%m-%d_%H%M%S")
             ext = "mp4" if filename.endswith(".mp4") else "webm"
