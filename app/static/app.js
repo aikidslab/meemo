@@ -367,6 +367,7 @@ async function generateMinutes() {
 
     currentMinutes = data.minutes;
     currentFilename = data.filename || "meeting.md";
+    document.getElementById("minutes-editor").value = currentMinutes;
     renderMinutes(currentMinutes);
     renderResultBadges(data);
 
@@ -395,6 +396,11 @@ function downloadMinutes() {
 function showError(msg) {
   document.getElementById("error-message").textContent = msg;
   setMainState("error");
+}
+
+function updateDraft(value) {
+  currentMinutes = value;
+  renderMinutes(value);
 }
 
 function renderMinutes(markdown) {
@@ -459,6 +465,7 @@ function resetAll() {
   resetRecordingBuffers();
   timerSeconds = 0; currentMinutes = ""; currentFilename = "";
   document.getElementById("transcript-text").value = "";
+  document.getElementById("minutes-editor").value = "";
   document.getElementById("minutes-body").replaceChildren();
   document.getElementById("result-badges").replaceChildren();
   setMainState("idle");

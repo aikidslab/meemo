@@ -249,7 +249,11 @@
     <div class="results-view">
       <div id="result-badges" class="result-badges"></div>
       <div class="card">
-        <div class="card-header">📋 회의록</div>
+        <div class="card-header">회의록 초안 검토</div>
+        <p>담당자와 기한을 확인하고 필요한 내용을 수정하세요. 복사와 저장에는 수정한 내용이 반영됩니다.</p>
+        <label for="minutes-editor">회의록 수정</label>
+        <textarea class="form-textarea" id="minutes-editor" rows="8" oninput="updateDraft(this.value)"></textarea>
+        <h3>미리보기</h3>
         <div class="minutes-body" id="minutes-body"></div>
       </div>
       <div class="btn-row">
